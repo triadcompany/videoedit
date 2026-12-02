@@ -14,7 +14,9 @@ import express from "express";
 
 const API = (process.env.TIKTOK_API_BASE || "https://open.tiktokapis.com").replace(/\/$/, "");
 const AUTH_URL = process.env.TIKTOK_AUTH_URL || "https://www.tiktok.com/v2/auth/authorize/";
-const SCOPES = "user.info.basic,video.publish";
+const SCOPES = "user.info.basic,video.publish,video.upload";
+// Cotas do TikTok por conta em 24 h: ~15 publicações diretas e 5 rascunhos pendentes (valores da documentação; ajustáveis por variável).
+const LIMITS = { direct: Number(process.env.TIKTOK_LIMIT_DIRECT) || 15, draft: Number(process.env.TIKTOK_LIMIT_DRAFT) || 5 };
 const CHUNK = 10 * 1024 * 1024; // pedaços de 10 MB (o TikTok aceita de 5 a 64 MB; o último pode ser maior)
 
 export function setupTikTok(app, ctx) {
@@ -78,7 +80,7 @@ export function setupTikTok(app, ctx) {
     res.set("Cache-Control", "no-store").json({
       configured,
       redirectUri: configured ? redirectUri(req) : null,
-      accounts: mine(req).map(publicAccount),
+      accounts: mine(req).map((a) => ({ ...publicAccount(a), canDraft: String(a.scope || "").includes("video.upload"), quota: quota(a.id) })),
     });
   });
 
@@ -154,11 +156,19 @@ export function setupTikTok(app, ctx) {
 
   // ---------- publicar ----------
   const ownPosts = (req) => store.posts.filter((p) => p.owner === req.user.id).sort((x, y) => y.at - x.at);
-  const postView = (p) => ({ id: p.id, variation: p.variation, label: p.label, account: p.accountName, status: p.status, progress: p.progress || 0, error: p.error || "", at: p.at });
+  const postView = (p) => ({ id: p.id, mode: p.mode || "direct", variation: p.variation, label: p.label, account: p.accountName, status: p.status, progress: p.progress || 0, error: p.error || "", at: p.at });
 
   app.get("/api/tiktok/posts", (req, res) => {
     res.set("Cache-Control", "no-store").json(ownPosts(req).slice(0, 30).map(postView));
   });
+
+  // conta o que a conta já recebeu nas últimas 24 h (envios que falharam antes de o TikTok aceitar não contam)
+  const quota = (accountId) => {
+    const since = Date.now() - 24 * 60 * 60 * 1000;
+    const used = { direct: 0, draft: 0 };
+    for (const p of store.posts) if (p.account === accountId && p.at >= since && !(p.status === "failed" && !p.publishId)) used[p.mode === "draft" ? "draft" : "direct"]++;
+    return { direct: { used: used.direct, limit: LIMITS.direct }, draft: { used: used.draft, limit: LIMITS.draft } };
+  };
 
   const PRIVACY = new Set(["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"]);
 
@@ -167,7 +177,8 @@ export function setupTikTok(app, ctx) {
     const chunk = size < CHUNK ? size : CHUNK;
     const total = Math.max(1, Math.floor(size / chunk));
     const token = await freshToken(a);
-    const body = {
+    const draft = post.mode === "draft";
+    const body = draft ? { source_info: { source: "FILE_UPLOAD", video_size: size, chunk_size: chunk, total_chunk_count: total } } : {
       post_info: {
         title: post.title, privacy_level: post.privacy,
         disable_comment: post.disableComment, disable_duet: post.disableDuet, disable_stitch: post.disableStitch,
@@ -175,7 +186,7 @@ export function setupTikTok(app, ctx) {
       },
       source_info: { source: "FILE_UPLOAD", video_size: size, chunk_size: chunk, total_chunk_count: total },
     };
-    const { r, j } = await call(`${API}/v2/post/publish/video/init/`, { method: "POST", headers: authed(token), body: JSON.stringify(body) });
+    const { r, j } = await call(`${API}/v2/post/publish/${draft ? "inbox/video" : "video"}/init/`, { method: "POST", headers: authed(token), body: JSON.stringify(body) });
     if (!r.ok || (j.error?.code && j.error.code !== "ok")) throw new Error(initError(j));
     const { publish_id: publishId, upload_url: url } = j.data || {};
     if (!publishId || !url) throw new Error("O TikTok não devolveu o endereço de envio.");
@@ -207,6 +218,7 @@ export function setupTikTok(app, ctx) {
       const s = await call(`${API}/v2/post/publish/status/fetch/`, { method: "POST", headers: authed(t2), body: JSON.stringify({ publish_id: publishId }) });
       const st = s.j?.data?.status;
       if (st === "PUBLISH_COMPLETE") { post.status = "published"; return; }
+      if (st === "SEND_TO_USER_INBOX") { post.status = "draft"; return; }
       if (st === "FAILED") throw new Error(failReason(s.j.data.fail_reason));
     }
     post.status = "processing"; // ainda processando no TikTok; não é falha
@@ -246,18 +258,22 @@ export function setupTikTok(app, ctx) {
     if (v.status !== "ready" || v.cap === "processing") return res.status(409).json({ error: "Essa variação ainda está sendo editada." });
     const file = path.join(DIRS.out, v.capFile || v.baseFile || v.file);
     if (!fs.existsSync(file)) return res.status(404).json({ error: "Arquivo do vídeo não encontrado." });
+    const draft = b.mode === "draft";
+    if (draft && !String(a.scope || "").includes("video.upload")) return res.status(409).json({ error: "Essa conta ainda não autorizou o envio de rascunhos. Conecte a conta de novo." });
+    const q = quota(a.id)[draft ? "draft" : "direct"];
+    if (q.used >= q.limit) return res.status(429).json({ error: draft ? `Essa conta já recebeu ${q.used} rascunhos nas últimas 24 horas (limite do TikTok: ${q.limit}).` : `Essa conta já recebeu ${q.used} publicações nas últimas 24 horas (limite do TikTok: cerca de ${q.limit}).` });
     const title = String(b.title || "").trim();
     if (title.length > 2200) return res.status(400).json({ error: "A legenda passa de 2.200 caracteres." });
-    if (!PRIVACY.has(b.privacy)) return res.status(400).json({ error: "Escolha quem pode ver o vídeo." });
+    if (!draft && !PRIVACY.has(b.privacy)) return res.status(400).json({ error: "Escolha quem pode ver o vídeo." });
     if (b.confirmed !== true) return res.status(400).json({ error: "Confirme a publicação." });
     const yourBrand = b.yourBrand === true, brandedContent = b.brandedContent === true;
-    if (b.commercial === true && !yourBrand && !brandedContent) return res.status(400).json({ error: "Marque se o vídeo promove sua marca, uma parceria paga ou os dois." });
-    if (brandedContent && b.privacy === "SELF_ONLY") return res.status(400).json({ error: "Conteúdo de marca em parceria não pode ser privado." });
+    if (!draft && b.commercial === true && !yourBrand && !brandedContent) return res.status(400).json({ error: "Marque se o vídeo promove sua marca, uma parceria paga ou os dois." });
+    if (!draft && brandedContent && b.privacy === "SELF_ONLY") return res.status(400).json({ error: "Conteúdo de marca em parceria não pode ser privado." });
     if (store.posts.some((p) => p.variation === v.id && p.account === a.id && (p.status === "uploading" || p.status === "processing")))
       return res.status(409).json({ error: "Esse vídeo já está sendo enviado para essa conta." });
 
     const post = {
-      id: crypto.randomUUID(), owner: req.user.id, account: a.id, accountName: a.name, variation: v.id, label: String(v.label || "").slice(0, 120),
+      id: crypto.randomUUID(), owner: req.user.id, account: a.id, accountName: a.name, mode: draft ? "draft" : "direct", variation: v.id, label: String(v.label || "").slice(0, 120),
       title, privacy: b.privacy, disableComment: b.disableComment !== false, disableDuet: b.disableDuet !== false, disableStitch: b.disableStitch !== false,
       yourBrand: b.commercial === true && yourBrand, brandedContent: b.commercial === true && brandedContent,
       status: "uploading", progress: 0, at: Date.now(),

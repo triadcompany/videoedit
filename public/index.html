@@ -510,6 +510,12 @@
     <div id="ttmain" hidden>
       <div class="acct"><label class="fl" style="flex:1;min-width:0">Conta <select id="ttacc"></select></label></div>
       <div id="ttcreator" class="hint" style="margin:6px 0 0"></div>
+      <div id="ttquota" class="hint" style="margin:2px 0 0"></div>
+      <div class="seg" id="ttmode" role="group" aria-label="Como enviar" style="margin-top:12px">
+        <button type="button" class="on" data-m="direct">Publicar agora</button><button type="button" data-m="draft">Enviar para rascunho</button>
+      </div>
+      <p class="hint" id="ttdraftnote" hidden style="margin:10px 0 0">No rascunho, o vídeo vai para a caixa de entrada do TikTok. A legenda, quem pode ver e as outras opções você define depois, no app do TikTok, ao abrir a notificação.</p>
+      <div id="ttdirect">
       <div class="pv" style="margin-top:12px">
         <video id="ttpv" muted playsinline controls preload="metadata"></video>
         <label class="fl" style="flex:1;min-width:0">Legenda do TikTok <textarea id="tttitle" maxlength="2200" placeholder="Descreva o vídeo. Você pode usar #hashtags e @menções."></textarea></label>
@@ -531,7 +537,8 @@
         <p class="hint is-warn" id="ttcommwarn" hidden style="margin:0"></p>
       </fieldset>
       <p class="legal" id="ttlegal" style="margin-top:12px"></p>
-      <p class="hint" style="margin:0">Depois do envio, o TikTok leva alguns minutos para processar o vídeo e ele pode demorar a aparecer no perfil.</p>
+      </div>
+      <p class="hint" style="margin:8px 0 0">Depois do envio, o TikTok leva alguns minutos para processar o vídeo e ele pode demorar a aparecer no perfil.</p>
     </div>
     <p class="hint is-warn" id="tterr" hidden style="margin:0" role="alert"></p>
     <div id="ttposts" hidden><span class="lg">Envios recentes</span><ul class="posts" id="ttplist"></ul></div>
@@ -2323,8 +2330,29 @@ $("#save").onclick = async () => {
 
 // ---------- publicar no TikTok ----------
 const TT_PRIV = { PUBLIC_TO_EVERYONE:"Todos", MUTUAL_FOLLOW_FRIENDS:"Amigos (seguem um ao outro)", FOLLOWER_OF_CREATOR:"Seguidores", SELF_ONLY:"Somente eu" };
-const TT_STATUS = { uploading:"Enviando", processing:"Processando no TikTok", published:"Publicado", failed:"Falhou" };
-let tt = { accounts:[], creator:null, ids:[], timer:0 };
+const TT_STATUS = { uploading:"Enviando", processing:"Processando no TikTok", published:"Publicado", draft:"Rascunho enviado: abra o TikTok para concluir", failed:"Falhou" };
+let tt = { accounts:[], creator:null, ids:[], timer:0, mode:"direct" };
+const ttAcc = () => tt.accounts.find(a => a.id === $("#ttacc").value);
+function ttQuotaLine() {
+  const a = ttAcc(); if (!a) return;
+  const q = a.quota, left = (k) => Math.max(0, q[k].limit - q[k].used);
+  $("#ttquota").textContent = `Últimas 24 h nesta conta: ${q.direct.used} de ${q.direct.limit} publicações diretas · ${q.draft.used} de ${q.draft.limit} rascunhos`;
+  $("#ttquota").classList.toggle("is-warn", left(tt.mode) < tt.ids.length);
+}
+async function ttRefreshQuota() {
+  try { tt.accounts = (await (await fetch("/api/tiktok/status")).json()).accounts; } catch {}
+  ttQuotaLine(); ttReady();
+}
+function ttSetMode(m) {
+  tt.mode = m;
+  document.querySelectorAll("#ttmode button").forEach(b => b.classList.toggle("on", b.dataset.m === m));
+  $("#ttdirect").hidden = m === "draft";
+  $("#ttdraftnote").hidden = m !== "draft";
+  ttErr("");
+  const a = ttAcc();
+  if (m === "draft" && a && !a.canDraft) ttErr("Essa conta ainda não autorizou rascunhos. Conecte a conta de novo para liberar.");
+  ttQuotaLine(); ttReady();
+}
 const ttErr = (m) => { $("#tterr").textContent = m || ""; $("#tterr").hidden = !m; };
 function ttSyncSel() { $("#ttsel").disabled = !sel.size; }
 async function ttPosts() {
@@ -2332,9 +2360,9 @@ async function ttPosts() {
     const list = await (await fetch("/api/tiktok/posts")).json();
     $("#ttposts").hidden = !list.length;
     $("#ttplist").innerHTML = list.slice(0, 8).map(p => {
-      const cls = p.status === "published" ? "ok" : p.status === "failed" ? "bad" : "";
+      const cls = p.status === "published" || p.status === "draft" ? "ok" : p.status === "failed" ? "bad" : "";
       const txt = p.status === "uploading" ? `Enviando ${p.progress}%` : TT_STATUS[p.status] || p.status;
-      return `<li><span title="${esc(p.label)}">${esc(p.account)} · ${esc(p.label || "Vídeo")}</span><span class="${cls}" title="${esc(p.error)}">${esc(txt)}${p.status==="failed" && p.error ? ": " + esc(p.error) : ""}</span></li>`;
+      return `<li><span title="${esc(p.label)}">${esc(p.account)} · ${p.mode === "draft" ? "Rascunho · " : ""}${esc(p.label || "Vídeo")}</span><span class="${cls}" title="${esc(p.error)}">${esc(txt)}${p.status==="failed" && p.error ? ": " + esc(p.error) : ""}</span></li>`;
     }).join("");
     const busy = list.some(p => p.status === "uploading" || p.status === "processing");
     clearTimeout(tt.timer);
@@ -2354,11 +2382,15 @@ function ttCommercial() {
   ttReady();
 }
 function ttReady() {
-  const on = $("#ttcomm").checked;
-  const ok = tt.creator && $("#ttpriv").value && (!on || $("#ttown").checked || $("#ttbr").checked);
+  const on = $("#ttcomm").checked, draft = tt.mode === "draft", a = ttAcc();
+  const room = a ? a.quota[tt.mode].limit - a.quota[tt.mode].used : 0;
+  const ok = tt.creator && (draft ? a?.canDraft : $("#ttpriv").value && (!on || $("#ttown").checked || $("#ttbr").checked)) && room >= tt.ids.length;
   $("#ttgo").disabled = !ok;
-  $("#ttgo").textContent = tt.ids.length > 1 ? `Publicar ${tt.ids.length} vídeos` : "Publicar";
-  if (on && !$("#ttown").checked && !$("#ttbr").checked) { $("#ttcommwarn").textContent = "Marque pelo menos uma opção para continuar."; $("#ttcommwarn").hidden = false; }
+  const n = tt.ids.length;
+  $("#ttgo").textContent = draft ? (n > 1 ? `Enviar ${n} rascunhos` : "Enviar rascunho") : (n > 1 ? `Publicar ${n} vídeos` : "Publicar");
+  if (a && room < n) ttErr(`Cabem só ${Math.max(0, room)} ${draft ? "rascunho(s)" : "publicação(ões)"} nesta conta agora. Desmarque ${n - Math.max(0, room)} vídeo(s) ou use outra conta.`);
+  else if ($("#tterr").textContent.startsWith("Cabem só")) ttErr("");
+  if (!draft && on && !$("#ttown").checked && !$("#ttbr").checked) { $("#ttcommwarn").textContent = "Marque pelo menos uma opção para continuar."; $("#ttcommwarn").hidden = false; }
   else $("#ttcommwarn").hidden = true;
 }
 async function ttLoadCreator() {
@@ -2374,12 +2406,17 @@ async function ttLoadCreator() {
   [["#ttcom", j.commentDisabled, "#ttc1"], ["#ttduet", j.duetDisabled, "#ttc2"], ["#ttstitch", j.stitchDisabled, "#ttc3"]].forEach(([c, off, l]) => {
     $(c).checked = false; $(c).disabled = !!off; $(l).classList.toggle("off", !!off);
   });
+  ttQuotaLine();
+  ttSetMode(tt.mode);
   ttCommercial();
 }
 async function openTikTok() {
   const ready = state.variations.filter(v => sel.has(v.id) && v.status === "ready" && v.cap !== "processing");
   if (!ready.length) return alert("As variações marcadas ainda estão sendo editadas. Espere terminar para publicar.");
   tt.ids = ready.map(v => v.id);
+  tt.mode = "direct";
+  document.querySelectorAll("#ttmode button").forEach(b => b.classList.toggle("on", b.dataset.m === "direct"));
+  $("#ttdirect").hidden = false; $("#ttdraftnote").hidden = true;
   ttErr("");
   $("#ttsub").textContent = ready.length > 1 ? `${ready.length} vídeos selecionados, com as mesmas opções para todos.` : "";
   const v0 = ready[0];
@@ -2410,6 +2447,7 @@ $("#ttsel").onclick = openTikTok;
 $("#ttclose").onclick = () => { $("#ttdlg").close(); };
 $("#ttdlg").addEventListener("close", () => { clearTimeout(tt.timer); $("#ttpv").pause(); $("#ttpv").removeAttribute("src"); });
 $("#ttacc").onchange = ttLoadCreator;
+$("#ttmode").addEventListener("click", e => { const b = e.target.closest("button[data-m]"); if (b) ttSetMode(b.dataset.m); });
 ["#ttpriv", "#ttcomm", "#ttown", "#ttbr"].forEach(s => $(s).addEventListener("change", ttCommercial));
 $("#ttform").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -2420,7 +2458,7 @@ $("#ttform").addEventListener("submit", async (e) => {
   let sent = 0;
   for (const id of tt.ids) {
     const r = await fetch("/api/tiktok/publish", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({
-      account: $("#ttacc").value, variation: id, title: $("#tttitle").value, privacy: $("#ttpriv").value,
+      account: $("#ttacc").value, variation: id, mode: tt.mode, title: $("#tttitle").value, privacy: $("#ttpriv").value,
       disableComment: !$("#ttcom").checked, disableDuet: !$("#ttduet").checked, disableStitch: !$("#ttstitch").checked,
       commercial: on, yourBrand: on && $("#ttown").checked, brandedContent: on && $("#ttbr").checked, confirmed: true,
     }) });
@@ -2428,7 +2466,7 @@ $("#ttform").addEventListener("submit", async (e) => {
     if (!r.ok) { ttErr(`${sent ? sent + " enviado(s). " : ""}${j.error || "Não foi possível publicar."}`); break; }
     sent++;
   }
-  ttReady();
+  await ttRefreshQuota();
   ttPosts();
 });
 // volta do login do TikTok: ?tiktok=ok ou mensagem de erro

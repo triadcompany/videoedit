@@ -39,6 +39,7 @@
   .err { display:none; padding:10px 12px; border-radius:9px; background:var(--err-soft); color:var(--err); font-size:13.5px }
   .err.show { display:block }
   .foot { margin:18px 2px 0; color:var(--text-3); font-size:12.5px }
+  .foot a { color:var(--text-2) }
 </style>
 </head>
 <body>
@@ -62,7 +63,7 @@
     <div class="err" id="err" role="alert"></div>
     <button class="go" id="go" type="submit">Entrar</button>
   </form>
-  <p class="foot">O acesso fica salvo neste navegador por 30 dias.</p>
+  <p class="foot">O acesso fica salvo neste navegador por 30 dias.<br><a href="/termos">Termos de Uso</a> · <a href="/privacidade">Política de Privacidade</a></p>
 </main>
 <script>
   const $ = (s) => document.querySelector(s);

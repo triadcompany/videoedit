@@ -107,7 +107,7 @@ export function setupAuth(app, ctx = {}) {
   };
 
   // ---------- porta de entrada ----------
-  const isOpenPath = (p) => p === "/login" || p === "/login.html" || p === "/api/login" || p === "/convite.html" || p.startsWith("/convite/") || p.startsWith("/api/invite/");
+  const isOpenPath = (p) => p === "/termos" || p === "/privacidade" || p === "/termos.html" || p === "/privacidade.html" || p === "/login" || p === "/login.html" || p === "/api/login" || p === "/convite.html" || p.startsWith("/convite/") || p.startsWith("/api/invite/");
   app.use((req, res, next) => {
     if (!enabled) { req.user = { id: "admin", email: null, role: "admin" }; return next(); } // sem senha configurada: tudo aberto
     const s = session(req);

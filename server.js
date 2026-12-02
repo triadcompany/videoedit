@@ -586,6 +586,20 @@ const mediaGuard = (kind) => (req, res, next) => {
 };
 app.use("/media/clips", mediaGuard("clips"));
 app.use("/media/output", mediaGuard("output"));
+// Páginas legais públicas (exigidas pelo TikTok). O e-mail de contato vem de CONTACT_EMAIL (EasyPanel).
+const legalPage = (file) => (_req, res) => {
+  try {
+    const p = path.join(__dirname, "public", file);
+    const date = fs.statSync(p).mtime.toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric", timeZone: "America/Sao_Paulo" });
+    const mail = (process.env.CONTACT_EMAIL || "").trim().replace(/[^\w.+@-]/g, "");
+    const html = fs.readFileSync(p, "utf8")
+      .replaceAll("{{DATA}}", date)
+      .replaceAll('<a href="mailto:{{CONTATO}}">{{CONTATO}}</a>', mail ? `<a href="mailto:${mail}">${mail}</a>` : "o administrador do sistema");
+    res.type("html").send(html);
+  } catch { res.sendStatus(404); }
+};
+for (const [route, file] of [["termos", "termos.html"], ["privacidade", "privacidade.html"]])
+  app.get([`/${route}`, `/${file}`], legalPage(file));
 app.use("/fonts", express.static(FONTS_DIR));
 app.use(express.static(path.join(__dirname, "public")));
 app.use("/media/clips", express.static(DIRS.clips));

@@ -10,6 +10,7 @@ import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { buildAss, FONTS_DIR, FONTS } from "./edit.js";
 import { setupAuth } from "./auth.js";
+import { setupTikTok } from "./tiktok.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA = process.env.DATA_DIR || path.join(__dirname, "data");
@@ -584,6 +585,7 @@ const mediaGuard = (kind) => (req, res, next) => {
     : db.variations.find((v) => v.file === f || v.capFile === f || v.baseFile === f)?.project;
   return project && canProject(req, project) ? next() : res.sendStatus(404);
 };
+setupTikTok(app, { DATA, DIRS, getDb: () => db, canVariation });
 app.use("/media/clips", mediaGuard("clips"));
 app.use("/media/output", mediaGuard("output"));
 // Páginas legais públicas (exigidas pelo TikTok). O e-mail de contato vem de CONTACT_EMAIL (EasyPanel).

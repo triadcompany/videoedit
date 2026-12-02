@@ -100,6 +100,28 @@
   .invbox input { font-variant-numeric:normal }
   dialog { border:0; border-radius:14px; background:var(--panel); color:var(--text); box-shadow:var(--shadow); padding:0; width:min(420px, calc(100% - 32px)) }
   dialog::backdrop { background:rgba(5,6,8,.74) }
+  /* ---------- publicar no TikTok ---------- */
+  #ttdlg { width:min(560px, calc(100% - 24px)); max-height:calc(100dvh - 24px) }
+  #ttdlg .dlg { max-height:calc(100dvh - 24px); overflow:auto }
+  #ttdlg .sub { color:var(--text-3); font-size:13px; margin:-8px 0 0 }
+  #ttdlg .acct { display:flex; align-items:center; gap:10px; min-width:0 }
+  #ttdlg .acct select { flex:1; min-width:0 }
+  #ttdlg .pv { display:flex; gap:12px; align-items:flex-start; min-width:0 }
+  #ttdlg .pv video { flex:none; width:96px; aspect-ratio:9/16; object-fit:cover; border-radius:8px; background:#000 }
+  #ttdlg .pv textarea { flex:1; min-width:0; min-height:112px; resize:vertical }
+  #ttdlg .chk { display:flex; align-items:flex-start; gap:9px; font-size:13.5px; color:var(--text-2); min-width:0 }
+  #ttdlg .chk input { margin-top:3px; flex:none }
+  #ttdlg .chk.off { opacity:.5 }
+  #ttdlg .opts { display:grid; gap:8px; padding:12px; border:1px solid var(--line); border-radius:10px }
+  #ttdlg .opts legend, #ttdlg .lg { font-size:12.5px; color:var(--text-3); font-weight:500; padding:0 4px }
+  #ttdlg .legal { font-size:12.5px; color:var(--text-3); margin:0 }
+  #ttdlg .legal a { color:var(--accent-hi) }
+  #ttdlg .posts { display:grid; gap:6px; margin:0; padding:0; list-style:none; font-size:13px }
+  #ttdlg .posts li { display:flex; gap:8px; justify-content:space-between; min-width:0; color:var(--text-2) }
+  #ttdlg .posts li span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0 }
+  #ttdlg .posts .ok { color:var(--ok) } #ttdlg .posts .bad { color:var(--warn) }
+  @media (max-width:520px) { #ttdlg .pv video { width:72px } }
+
   .dlg { display:grid; gap:14px; padding:20px }
   .dlg h2 { font-size:17px; font-weight:600 }
   #headtools { margin-left:auto; display:flex; align-items:center; gap:8px; min-width:0 }
@@ -480,6 +502,43 @@
   </form>
 </dialog>
 
+<dialog id="ttdlg">
+  <form class="dlg" id="ttform" autocomplete="off">
+    <h2>Publicar no TikTok</h2>
+    <p class="sub" id="ttsub"></p>
+    <div id="ttsetup" hidden></div>
+    <div id="ttmain" hidden>
+      <div class="acct"><label class="fl" style="flex:1;min-width:0">Conta <select id="ttacc"></select></label></div>
+      <div id="ttcreator" class="hint" style="margin:6px 0 0"></div>
+      <div class="pv" style="margin-top:12px">
+        <video id="ttpv" muted playsinline controls preload="metadata"></video>
+        <label class="fl" style="flex:1;min-width:0">Legenda do TikTok <textarea id="tttitle" maxlength="2200" placeholder="Descreva o vídeo. Você pode usar #hashtags e @menções."></textarea></label>
+      </div>
+      <label class="fl" style="margin-top:12px">Quem pode ver este vídeo <select id="ttpriv" required></select></label>
+      <fieldset class="opts" style="margin-top:12px">
+        <legend>Permitir que as pessoas</legend>
+        <label class="chk" id="ttc1"><input type="checkbox" id="ttcom"> Comentem</label>
+        <label class="chk" id="ttc2"><input type="checkbox" id="ttduet"> Façam Dueto</label>
+        <label class="chk" id="ttc3"><input type="checkbox" id="ttstitch"> Façam Stitch</label>
+      </fieldset>
+      <fieldset class="opts" style="margin-top:12px">
+        <legend>Divulgação de conteúdo comercial</legend>
+        <label class="chk"><input type="checkbox" id="ttcomm"> Este vídeo promove uma marca, produto ou serviço</label>
+        <div id="ttcommopts" style="display:none;gap:8px;padding-left:24px">
+          <label class="chk"><input type="checkbox" id="ttown"> Minha marca: promove os meus próprios produtos ou serviços</label>
+          <label class="chk"><input type="checkbox" id="ttbr"> Conteúdo de marca: promove outra marca em uma parceria paga</label>
+        </div>
+        <p class="hint is-warn" id="ttcommwarn" hidden style="margin:0"></p>
+      </fieldset>
+      <p class="legal" id="ttlegal" style="margin-top:12px"></p>
+      <p class="hint" style="margin:0">Depois do envio, o TikTok leva alguns minutos para processar o vídeo e ele pode demorar a aparecer no perfil.</p>
+    </div>
+    <p class="hint is-warn" id="tterr" hidden style="margin:0" role="alert"></p>
+    <div id="ttposts" hidden><span class="lg">Envios recentes</span><ul class="posts" id="ttplist"></ul></div>
+    <div class="bar"><button type="button" class="line" id="ttclose">Fechar</button><button type="submit" id="ttgo" hidden>Publicar</button></div>
+  </form>
+</dialog>
+
 <div id="authwarn" class="banner" role="alert" hidden>
   <svg class="i"><use href="#i-alert"/></svg>
   <div><b>O sistema está sem login.</b> Qualquer pessoa com o link consegue entrar. No servidor, defina as variáveis <b>APP_EMAIL</b> e <b>APP_PASSWORD</b> e faça <b>Deploy</b> de novo.</div>
@@ -573,6 +632,7 @@
             <span class="sp"></span>
             <button class="sm line" id="selall">Selecionar todas</button>
             <button class="sm" id="dlsel" disabled title="Baixa as variações marcadas: um vídeo direto, ou vários em um arquivo .zip"><svg class="i"><use href="#i-download"/></svg>Baixar selecionadas</button>
+            <button class="sm" id="ttsel" disabled title="Publica as variações marcadas no TikTok, depois de você escolher a conta e as opções"><svg class="i"><use href="#i-upload"/></svg>Publicar no TikTok</button>
             <button class="sm line" id="capall" title="Coloca legenda, no estilo padrão, em todas as variações que ainda não têm"><svg class="i"><use href="#i-captions"/></svg>Legendar todos</button>
           </div>
           <div class="grid" id="vars"></div>
@@ -1239,6 +1299,7 @@ function updateSel() {
   const vis = state.variations.filter(v => v.status==="ready" && vMatches(v));
   const allOn = vis.length > 0 && vis.every(v => sel.has(v.id));
   $("#dlsel").disabled = !n;
+  if (typeof ttSyncSel === "function") ttSyncSel();
   $("#dlsel").innerHTML = ic("download") + (n ? `Baixar selecionadas (${n})` : "Baixar selecionadas");
   $("#selall").textContent = allOn ? "Limpar seleção" : "Selecionar todas";
   $("#selall").disabled = !vis.length;
@@ -2259,6 +2320,125 @@ $("#save").onclick = async () => {
   closeEditor();
   refresh();
 };
+
+// ---------- publicar no TikTok ----------
+const TT_PRIV = { PUBLIC_TO_EVERYONE:"Todos", MUTUAL_FOLLOW_FRIENDS:"Amigos (seguem um ao outro)", FOLLOWER_OF_CREATOR:"Seguidores", SELF_ONLY:"Somente eu" };
+const TT_STATUS = { uploading:"Enviando", processing:"Processando no TikTok", published:"Publicado", failed:"Falhou" };
+let tt = { accounts:[], creator:null, ids:[], timer:0 };
+const ttErr = (m) => { $("#tterr").textContent = m || ""; $("#tterr").hidden = !m; };
+function ttSyncSel() { $("#ttsel").disabled = !sel.size; }
+async function ttPosts() {
+  try {
+    const list = await (await fetch("/api/tiktok/posts")).json();
+    $("#ttposts").hidden = !list.length;
+    $("#ttplist").innerHTML = list.slice(0, 8).map(p => {
+      const cls = p.status === "published" ? "ok" : p.status === "failed" ? "bad" : "";
+      const txt = p.status === "uploading" ? `Enviando ${p.progress}%` : TT_STATUS[p.status] || p.status;
+      return `<li><span title="${esc(p.label)}">${esc(p.account)} · ${esc(p.label || "Vídeo")}</span><span class="${cls}" title="${esc(p.error)}">${esc(txt)}${p.status==="failed" && p.error ? ": " + esc(p.error) : ""}</span></li>`;
+    }).join("");
+    const busy = list.some(p => p.status === "uploading" || p.status === "processing");
+    clearTimeout(tt.timer);
+    if (busy && $("#ttdlg").open) tt.timer = setTimeout(ttPosts, 3000);
+  } catch {}
+}
+function ttCommercial() {
+  const on = $("#ttcomm").checked;
+  $("#ttcommopts").style.display = on ? "grid" : "none";
+  const own = $("#ttown").checked, br = $("#ttbr").checked;
+  const so = $("#ttpriv").querySelector('option[value="SELF_ONLY"]');
+  if (so) so.disabled = on && br;
+  if (on && br && $("#ttpriv").value === "SELF_ONLY") $("#ttpriv").value = "";
+  const legal = !on || !br ? `Ao publicar, você concorda com a <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/pt-BR" target="_blank" rel="noopener">Confirmação de Uso de Música</a> do TikTok.`
+    : `Ao publicar, você concorda com a <a href="https://www.tiktok.com/legal/page/global/bc-policy/pt-BR" target="_blank" rel="noopener">Política de Conteúdo de Marca</a> e com a <a href="https://www.tiktok.com/legal/page/global/music-usage-confirmation/pt-BR" target="_blank" rel="noopener">Confirmação de Uso de Música</a> do TikTok.`;
+  $("#ttlegal").innerHTML = legal;
+  ttReady();
+}
+function ttReady() {
+  const on = $("#ttcomm").checked;
+  const ok = tt.creator && $("#ttpriv").value && (!on || $("#ttown").checked || $("#ttbr").checked);
+  $("#ttgo").disabled = !ok;
+  $("#ttgo").textContent = tt.ids.length > 1 ? `Publicar ${tt.ids.length} vídeos` : "Publicar";
+  if (on && !$("#ttown").checked && !$("#ttbr").checked) { $("#ttcommwarn").textContent = "Marque pelo menos uma opção para continuar."; $("#ttcommwarn").hidden = false; }
+  else $("#ttcommwarn").hidden = true;
+}
+async function ttLoadCreator() {
+  tt.creator = null; ttErr(""); ttReady();
+  $("#ttcreator").textContent = "Consultando o TikTok…";
+  const id = $("#ttacc").value;
+  const r = await fetch(`/api/tiktok/accounts/${encodeURIComponent(id)}/creator`);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { $("#ttcreator").textContent = ""; ttErr(j.error || "Não foi possível consultar a conta."); return; }
+  tt.creator = j;
+  $("#ttcreator").textContent = `Publicando como ${j.nickname}${j.username ? " (@" + j.username + ")" : ""}${j.maxSeconds ? ` · vídeos de até ${Math.floor(j.maxSeconds/60)} min` : ""}`;
+  $("#ttpriv").innerHTML = `<option value="" selected disabled>Escolha uma opção</option>` + j.privacy.map(p => `<option value="${esc(p)}">${esc(TT_PRIV[p] || p)}</option>`).join("");
+  [["#ttcom", j.commentDisabled, "#ttc1"], ["#ttduet", j.duetDisabled, "#ttc2"], ["#ttstitch", j.stitchDisabled, "#ttc3"]].forEach(([c, off, l]) => {
+    $(c).checked = false; $(c).disabled = !!off; $(l).classList.toggle("off", !!off);
+  });
+  ttCommercial();
+}
+async function openTikTok() {
+  const ready = state.variations.filter(v => sel.has(v.id) && v.status === "ready" && v.cap !== "processing");
+  if (!ready.length) return alert("As variações marcadas ainda estão sendo editadas. Espere terminar para publicar.");
+  tt.ids = ready.map(v => v.id);
+  ttErr("");
+  $("#ttsub").textContent = ready.length > 1 ? `${ready.length} vídeos selecionados, com as mesmas opções para todos.` : "";
+  const v0 = ready[0];
+  $("#ttpv").src = `/media/output/${v0.capFile || v0.baseFile || v0.file}`;
+  $("#tttitle").value = "";
+  $("#ttcomm").checked = false; $("#ttown").checked = false; $("#ttbr").checked = false;
+  $("#ttmain").hidden = true; $("#ttsetup").hidden = true; $("#ttgo").hidden = true;
+  $("#ttdlg").showModal();
+  const st = await (await fetch("/api/tiktok/status")).json().catch(() => null);
+  if (!st) return ttErr("Não foi possível consultar o servidor.");
+  tt.accounts = st.accounts;
+  const setup = $("#ttsetup");
+  if (!st.configured) {
+    setup.hidden = false;
+    setup.innerHTML = `<p class="hint">O TikTok ainda não foi configurado neste servidor. O administrador precisa definir <b>TIKTOK_CLIENT_KEY</b> e <b>TIKTOK_CLIENT_SECRET</b> no EasyPanel e fazer Deploy de novo.</p>`;
+  } else if (!st.accounts.length) {
+    setup.hidden = false;
+    setup.innerHTML = `<p class="hint" style="margin-top:0">Conecte uma conta do TikTok para publicar. Você será levado ao TikTok para autorizar e volta para cá.</p><button type="button" class="sm" id="ttconn">Conectar conta do TikTok</button>`;
+    $("#ttconn").onclick = () => { location.href = "/api/tiktok/connect"; };
+  } else {
+    $("#ttmain").hidden = false; $("#ttgo").hidden = false;
+    $("#ttacc").innerHTML = st.accounts.map(a => `<option value="${esc(a.id)}">${esc(a.name)}${a.username ? " (@" + esc(a.username) + ")" : ""}</option>`).join("");
+    ttLoadCreator();
+  }
+  ttPosts();
+}
+$("#ttsel").onclick = openTikTok;
+$("#ttclose").onclick = () => { $("#ttdlg").close(); };
+$("#ttdlg").addEventListener("close", () => { clearTimeout(tt.timer); $("#ttpv").pause(); $("#ttpv").removeAttribute("src"); });
+$("#ttacc").onchange = ttLoadCreator;
+["#ttpriv", "#ttcomm", "#ttown", "#ttbr"].forEach(s => $(s).addEventListener("change", ttCommercial));
+$("#ttform").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if ($("#ttgo").disabled) return;
+  ttErr("");
+  const go = $("#ttgo"); go.disabled = true;
+  const on = $("#ttcomm").checked;
+  let sent = 0;
+  for (const id of tt.ids) {
+    const r = await fetch("/api/tiktok/publish", { method:"POST", headers:{ "Content-Type":"application/json" }, body: JSON.stringify({
+      account: $("#ttacc").value, variation: id, title: $("#tttitle").value, privacy: $("#ttpriv").value,
+      disableComment: !$("#ttcom").checked, disableDuet: !$("#ttduet").checked, disableStitch: !$("#ttstitch").checked,
+      commercial: on, yourBrand: on && $("#ttown").checked, brandedContent: on && $("#ttbr").checked, confirmed: true,
+    }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { ttErr(`${sent ? sent + " enviado(s). " : ""}${j.error || "Não foi possível publicar."}`); break; }
+    sent++;
+  }
+  ttReady();
+  ttPosts();
+});
+// volta do login do TikTok: ?tiktok=ok ou mensagem de erro
+{
+  const q = new URLSearchParams(location.search).get("tiktok");
+  if (q) {
+    history.replaceState(null, "", location.pathname + location.hash);
+    setTimeout(() => alert(q === "ok" ? "Conta do TikTok conectada. Marque as variações e clique em Publicar no TikTok." : q), 300);
+  }
+}
 </script>
 </body>
 </html>

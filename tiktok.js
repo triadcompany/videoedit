@@ -21,9 +21,14 @@ const CHUNK = 10 * 1024 * 1024; // pedaços de 10 MB (o TikTok aceita de 5 a 64 
 
 export function setupTikTok(app, ctx) {
   const { DATA, DIRS, getDb, canVariation } = ctx;
-  const KEY = (process.env.TIKTOK_CLIENT_KEY || "").trim();
-  const SECRET = (process.env.TIKTOK_CLIENT_SECRET || "").trim();
+  // aceita o valor colado com aspas, espaços ou < > por engano
+  const clean = (v) => String(v || "").trim().replace(/^["'<\s]+|["'>\s]+$/g, "");
+  const KEY = clean(process.env.TIKTOK_CLIENT_KEY);
+  const SECRET = clean(process.env.TIKTOK_CLIENT_SECRET);
   const configured = !!(KEY && SECRET);
+  // só o começo e o fim da chave (a chave do app não é segredo, mas não precisa aparecer inteira)
+  const keyHint = KEY ? `${KEY.slice(0, 4)}…${KEY.slice(-3)} (${KEY.length} caracteres)` : "";
+  console.log(configured ? `[tiktok] ativo. client_key ${keyHint}` : "[tiktok] não configurado (faltam TIKTOK_CLIENT_KEY e TIKTOK_CLIENT_SECRET)");
   const FILE = path.join(DATA, "tiktok.json");
 
   let store = { accounts: [], posts: [] };
@@ -78,7 +83,7 @@ export function setupTikTok(app, ctx) {
   // ---------- conexão de contas ----------
   app.get("/api/tiktok/status", (req, res) => {
     res.set("Cache-Control", "no-store").json({
-      configured,
+      configured, keyHint,
       redirectUri: configured ? redirectUri(req) : null,
       accounts: mine(req).map((a) => ({ ...publicAccount(a), canDraft: String(a.scope || "").includes("video.upload"), quota: quota(a.id) })),
     });

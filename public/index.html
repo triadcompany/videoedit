@@ -2434,7 +2434,7 @@ async function openTikTok() {
     setup.innerHTML = `<p class="hint">O TikTok ainda não foi configurado neste servidor. O administrador precisa definir <b>TIKTOK_CLIENT_KEY</b> e <b>TIKTOK_CLIENT_SECRET</b> no EasyPanel e fazer Deploy de novo.</p>`;
   } else if (!st.accounts.length) {
     setup.hidden = false;
-    setup.innerHTML = `<p class="hint" style="margin-top:0">Conecte uma conta do TikTok para publicar. Você será levado ao TikTok para autorizar e volta para cá.</p><button type="button" class="sm" id="ttconn">Conectar conta do TikTok</button>`;
+    setup.innerHTML = `<p class="hint" style="margin-top:0">Conecte uma conta do TikTok para publicar. Você será levado ao TikTok para autorizar e volta para cá.</p><button type="button" class="sm" id="ttconn">Conectar conta do TikTok</button><p class="hint">Chave em uso: <b>${esc(st.keyHint)}</b>. No modo de teste (Sandbox), ela tem que ser a chave do Sandbox.</p>`;
     $("#ttconn").onclick = () => { location.href = "/api/tiktok/connect"; };
   } else {
     $("#ttmain").hidden = false; $("#ttgo").hidden = false;

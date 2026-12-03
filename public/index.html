@@ -1408,17 +1408,22 @@ const upCard = (u) => `
     <div class="ic">${ic("upload")}</div>
     <div class="n">
       <div class="nm" title="${esc(u.name)}">${esc(u.name)}</div>
-      <span class="up-t muted" style="font-size:12px">${u.pct>=100 ? "processando…" : `enviando… ${u.pct}%`}</span>
+      <span class="up-t muted" style="font-size:12px">${u.pct>=100 ? "processando…" : !u.started ? "na fila" : `enviando… ${u.pct}%`}</span>
       <div class="pbar"><i style="transform:scaleX(${u.pct / 100})"></i></div>
     </div>
     <div class="ops"><button class="icon danger" data-cancel-up="${u.id}" title="Cancelar envio">${ic("x")}</button></div>
   </div>`;
+// no máximo 2 envios ao mesmo tempo: vários vídeos grandes juntos derrubam a conexão (erro 502)
+let upActive = 0; const upWait = [];
+const upSlot = (u) => upActive < 2 ? (upActive++, Promise.resolve()) : new Promise(ok => { u.wake = ok; upWait.push(ok); });
+const upFree = () => { const next = upWait.shift(); if (next) next(); else upActive--; };
 function uploadFile(url, file, type) {
-  const u = { id: "u" + (++upSeq), type, name: file.name, pct: 0, project: type === "ref" ? null : P, xhr: new XMLHttpRequest() };
+  const u = { id: "u" + (++upSeq), type, name: file.name, pct: 0, project: type === "ref" ? null : P, xhr: null, started: false, cancelled: false };
   uploads.push(u);
   render();
   const fd = new FormData();
   fd.append("files", file);
+  const setText = (t) => { const el = document.querySelector(`[data-up="${u.id}"] .up-t`); if (el) el.textContent = t; };
   return new Promise(resolve => {
     const finish = async (msg) => {
       await refresh();
@@ -1427,20 +1432,43 @@ function uploadFile(url, file, type) {
       if (msg) alert(`Falha ao enviar "${file.name}": ${msg}`);
       resolve();
     };
-    u.xhr.open("POST", url);
-    u.xhr.upload.onprogress = e => {
-      if (!e.lengthComputable) return;
-      u.pct = Math.round(e.loaded / e.total * 100);
-      const el = document.querySelector(`[data-up="${u.id}"]`);
-      if (el) {
-        el.querySelector(".up-t").textContent = u.pct >= 100 ? "processando…" : `enviando… ${u.pct}%`;
-        el.querySelector(".pbar i").style.transform = `scaleX(${u.pct / 100})`;
-      }
+    const done = (msg) => { upFree(); finish(msg); };
+    // erro de servidor (5xx) ou conexão: espera um pouco e tenta de novo, até 2 vezes
+    const retry = (n) => {
+      u.pct = 0; setText("tentando de novo…");
+      const bar = document.querySelector(`[data-up="${u.id}"] .pbar i`); if (bar) bar.style.transform = "scaleX(0)";
+      setTimeout(() => (u.cancelled ? done(null) : attempt(n + 1)), 3000 * (n + 1));
     };
-    u.xhr.onload = () => { if (u.xhr.status === 401) { location.href = "/login" + location.hash; return; } finish(u.xhr.status >= 400 ? `erro ${u.xhr.status}` : null); };
-    u.xhr.onerror = () => finish("conexão interrompida");
-    u.xhr.onabort = () => finish(null);
-    u.xhr.send(fd);
+    const attempt = (n) => {
+      const x = u.xhr = new XMLHttpRequest();
+      x.open("POST", url);
+      x.upload.onprogress = e => {
+        if (!e.lengthComputable) return;
+        u.pct = Math.round(e.loaded / e.total * 100);
+        const el = document.querySelector(`[data-up="${u.id}"]`);
+        if (el) {
+          el.querySelector(".up-t").textContent = u.pct >= 100 ? "processando…" : `enviando… ${u.pct}%`;
+          el.querySelector(".pbar i").style.transform = `scaleX(${u.pct / 100})`;
+        }
+      };
+      x.onload = () => {
+        if (x.status === 401) { location.href = "/login" + location.hash; return; }
+        if (x.status >= 500 && n < 2) return retry(n);
+        done(x.status >= 400 ? `erro ${x.status}` : null);
+      };
+      x.onerror = () => (n < 2 ? retry(n) : done("conexão interrompida"));
+      x.onabort = () => done(null);
+      x.send(fd);
+    };
+    // cancelar: se ainda está na fila, sai dela na hora; se já está enviando, aborta
+    u.cancel = () => {
+      u.cancelled = true;
+      if (u.started) { u.xhr?.abort(); return; }
+      const k = upWait.indexOf(u.wake);
+      if (k >= 0) { upWait.splice(k, 1); finish(null); }
+    };
+    setText("na fila");
+    upSlot(u).then(() => { if (u.cancelled) return done(null); u.started = true; attempt(0); });
   });
 }
 const send = (type, files) => (wantTreat = true, Promise.all([...files].map(f => uploadFile(`/api/clips/${type}?project=${P}`, f, type))));
@@ -1495,7 +1523,7 @@ document.addEventListener("click", async (e) => {
   }
   if (e.target.dataset.delClip) { await fetch(`/api/clips/${e.target.dataset.delClip}`, {method:"DELETE"}); refresh(); }
   if (e.target.dataset.delVar) { await fetch(`/api/variations/${e.target.dataset.delVar}`, {method:"DELETE"}); refresh(); }
-  if (e.target.dataset.cancelUp) uploads.find(u => u.id === e.target.dataset.cancelUp)?.xhr.abort();
+  if (e.target.dataset.cancelUp) uploads.find(u => u.id === e.target.dataset.cancelUp)?.cancel?.();
   if (e.target.dataset.rm) {
     const what = e.target.dataset.rm;
     const names = { captions:"a legenda", texts:"o texto na tela", cut:"o corte de pausas", parts:"os ajustes de partes (corte e volume)", all:"TODAS as edições (volta ao vídeo original)" };

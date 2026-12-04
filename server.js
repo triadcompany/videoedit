@@ -717,7 +717,7 @@ app.use((req, res, next) => {
   next();
 });
 
-app.post("/api/clips/:type", upload.array("files"), (req, res) => {
+const handleClipUpload = (req, res) => {
   const { type } = req.params;
   const project = db.projects.find((p) => p.id === req.query.project);
   if (!TYPES.includes(type) || !project) {
@@ -756,7 +756,8 @@ app.post("/api/clips/:type", upload.array("files"), (req, res) => {
   });
   save(db);
   res.json(created);
-});
+};
+app.post("/api/clips/:type", upload.array("files"), handleClipUpload);
 
 app.delete("/api/clips/:id", (req, res) => {
   const clip = db.clips.find((c) => c.id === req.params.id);
@@ -1313,7 +1314,7 @@ app.post("/api/captions/batch", (req, res) => {
 // ---------- referências ----------
 app.use("/media/refs", express.static(DIRS.refs));
 
-app.post("/api/refs", upload.array("files"), (req, res) => {
+const handleRefUpload = (req, res) => {
   const created = req.files.map((f) => {
     const ref = {
       id: crypto.randomUUID(),
@@ -1326,6 +1327,63 @@ app.post("/api/refs", upload.array("files"), (req, res) => {
   });
   save(db);
   res.json(created);
+};
+app.post("/api/refs", upload.array("files"), handleRefUpload);
+
+// ---------- envio em pedaços (retoma de onde parou, sem recomeçar o vídeo) ----------
+// O navegador manda o arquivo em pedaços de alguns MB. Se a conexão cair, só o pedaço atual se repete.
+// Reenviar um pedaço é seguro: ele é gravado sempre na mesma posição do arquivo.
+const UP_DIR = path.join(DIRS.tmp, "uploads");
+fs.mkdirSync(UP_DIR, { recursive: true });
+for (const f of fs.readdirSync(UP_DIR)) { // limpa envios abandonados há mais de 1 dia
+  try { if (Date.now() - fs.statSync(path.join(UP_DIR, f)).mtimeMs > 24 * 3600 * 1000) fs.rmSync(path.join(UP_DIR, f), { force: true }); } catch {}
+}
+const UP_MAX = 6e9; // 6 GB por vídeo
+const upFile = (req) => {
+  const uid = String(req.params.uid || "");
+  if (!/^[0-9a-f-]{36}$/.test(uid)) return null;
+  return path.join(UP_DIR, `${String(req.user?.id || "admin").replace(/[^\w-]/g, "")}-${uid}`);
+};
+const upSize = (f) => (fs.existsSync(f) ? fs.statSync(f).size : 0);
+
+app.get("/api/uploads/:uid", (req, res) => {
+  const f = upFile(req);
+  if (!f) return res.sendStatus(400);
+  res.set("Cache-Control", "no-store").json({ received: upSize(f) });
+});
+
+app.put("/api/uploads/:uid", express.raw({ type: () => true, limit: "40mb" }), (req, res) => {
+  const f = upFile(req);
+  const offset = Number(req.query.offset);
+  if (!f || !Number.isInteger(offset) || offset < 0 || !Buffer.isBuffer(req.body)) return res.status(400).json({ error: "Pedaço inválido." });
+  const have = upSize(f);
+  if (offset > have) return res.status(409).json({ error: "Faltam pedaços antes deste.", received: have }); // o navegador volta para onde parou
+  if (offset + req.body.length > UP_MAX) return res.status(413).json({ error: "O vídeo é grande demais." });
+  const fd = fs.openSync(f, have ? "r+" : "w+");
+  try { fs.writeSync(fd, req.body, 0, req.body.length, offset); } finally { fs.closeSync(fd); }
+  res.json({ received: Math.max(have, offset + req.body.length) });
+});
+
+app.delete("/api/uploads/:uid", (req, res) => {
+  const f = upFile(req);
+  if (f) fs.rmSync(f, { force: true });
+  res.sendStatus(204);
+});
+
+// Termina o envio: confere o tamanho e entrega o arquivo montado para a mesma rotina do envio direto.
+app.post("/api/uploads/:uid/finish", (req, res) => {
+  const f = upFile(req);
+  const { name, size } = req.body || {};
+  if (!f || !fs.existsSync(f)) return res.status(404).json({ error: "Envio não encontrado. Envie o vídeo de novo." });
+  const have = upSize(f);
+  if (have !== Number(size)) return res.status(409).json({ error: "O arquivo chegou incompleto.", received: have });
+  const dest = path.join(DIRS.raw, crypto.randomUUID() + (path.extname(String(name || "")).slice(0, 8) || ".mp4"));
+  fs.renameSync(f, dest);
+  // a rotina de envio direto espera o nome no formato do multer (latin1)
+  req.files = [{ path: dest, originalname: Buffer.from(String(name || "video.mp4"), "utf8").toString("latin1") }];
+  if (req.query.kind === "ref") return handleRefUpload(req, res);
+  req.params.type = String(req.query.type || "");
+  return handleClipUpload(req, res);
 });
 
 app.post("/api/refs/:id/read-text", async (req, res) => {

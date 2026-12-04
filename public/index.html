@@ -1414,17 +1414,74 @@ const upCard = (u) => `
     </div>
     <div class="ops"><button class="icon danger" data-cancel-up="${u.id}" title="Cancelar envio">${ic("x")}</button></div>
   </div>`;
-// no máximo 2 envios ao mesmo tempo: vários vídeos grandes juntos derrubam a conexão (erro 502)
+// Envio em pedaços: o vídeo sobe aos poucos e, se a conexão cair, continua de onde parou (nunca recomeça do zero).
+// No máximo 2 vídeos ao mesmo tempo.
+const UP_CHUNK = 8 * 1024 * 1024, UP_TRIES = 8;
 let upActive = 0; const upWait = [];
 const upSlot = (u) => upActive < 2 ? (upActive++, Promise.resolve()) : new Promise(ok => { u.wake = ok; upWait.push(ok); });
 const upFree = () => { const next = upWait.shift(); if (next) next(); else upActive--; };
-function uploadFile(url, file, type) {
+const sleep = (ms) => new Promise(ok => setTimeout(ok, ms));
+function uploadFile(_url, file, type) {
   const u = { id: "u" + (++upSeq), type, name: file.name, pct: 0, project: type === "ref" ? null : P, xhr: null, started: false, cancelled: false };
+  const uid = crypto.randomUUID();
   uploads.push(u);
   render();
-  const fd = new FormData();
-  fd.append("files", file);
   const setText = (t) => { const el = document.querySelector(`[data-up="${u.id}"] .up-t`); if (el) el.textContent = t; };
+  const setPct = (pct) => {
+    u.pct = pct;
+    const el = document.querySelector(`[data-up="${u.id}"]`);
+    if (el) {
+      el.querySelector(".up-t").textContent = pct >= 100 ? "processando…" : `enviando… ${pct}%`;
+      el.querySelector(".pbar i").style.transform = `scaleX(${pct / 100})`;
+    }
+  };
+  const gone = () => { throw Object.assign(new Error("cancelado"), { cancelled: true }); };
+  // manda um pedaço; resolve com o status e o corpo da resposta
+  const putChunk = (offset, blob, base) => new Promise(resolve => {
+    const x = u.xhr = new XMLHttpRequest();
+    x.open("PUT", `/api/uploads/${uid}?offset=${offset}`);
+    x.upload.onprogress = e => { if (e.lengthComputable) setPct(Math.min(99, Math.round((base + e.loaded) / file.size * 100))); };
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch {} resolve({ status: x.status, j }); };
+    x.onerror = () => resolve({ status: 0, j: {} });
+    x.onabort = () => resolve({ status: -1, j: {} });
+    x.send(blob);
+  });
+  const serverHas = async () => {
+    try { const r = await fetch(`/api/uploads/${uid}`); if (r.ok) return (await r.json()).received; } catch {}
+    return null;
+  };
+  const run = async () => {
+    let sent = 0, fails = 0;
+    while (sent < file.size) {
+      if (u.cancelled) gone();
+      const end = Math.min(sent + UP_CHUNK, file.size);
+      const r = await putChunk(sent, file.slice(sent, end), sent);
+      if (u.cancelled) gone();
+      if (r.status === 401) { location.href = "/login" + location.hash; return gone(); }
+      if (r.status >= 200 && r.status < 300) { sent = r.j.received ?? end; fails = 0; setPct(Math.min(99, Math.round(sent / file.size * 100))); continue; }
+      if (r.status >= 400 && r.status < 500 && r.status !== 409) throw new Error(r.j.error || `erro ${r.status}`);
+      // queda de conexão, erro 5xx ou o servidor está noutro ponto: espera, descobre até onde chegou e continua dali
+      if (++fails > UP_TRIES) throw new Error(r.status ? `erro ${r.status}` : "conexão interrompida");
+      setText("reconectando…");
+      await sleep(Math.min(15000, 1500 * fails));
+      if (u.cancelled) gone();
+      const have = await serverHas();
+      if (have !== null) sent = Math.min(have, file.size);
+    }
+    setPct(100);
+    // finalizar: se a resposta se perder, o servidor já tem o vídeo e o reenvio responde 404; aí consideramos concluído
+    const q = type === "ref" ? "kind=ref" : `kind=clip&type=${encodeURIComponent(type)}&project=${encodeURIComponent(P)}`;
+    for (let n = 0; n < 4; n++) {
+      let r;
+      try { r = await fetch(`/api/uploads/${uid}/finish?${q}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: file.name, size: file.size }) }); }
+      catch { await sleep(2000 * (n + 1)); continue; }
+      if (r.status === 401) { location.href = "/login" + location.hash; return gone(); }
+      if (r.ok || (r.status === 404 && n > 0)) return;
+      if (r.status >= 500) { await sleep(2000 * (n + 1)); continue; }
+      throw new Error((await r.json().catch(() => ({}))).error || `erro ${r.status}`);
+    }
+    throw new Error("conexão interrompida");
+  };
   return new Promise(resolve => {
     const finish = async (msg) => {
       await refresh();
@@ -1433,35 +1490,7 @@ function uploadFile(url, file, type) {
       if (msg) alert(`Falha ao enviar "${file.name}": ${msg}`);
       resolve();
     };
-    const done = (msg) => { upFree(); finish(msg); };
-    // erro de servidor (5xx) ou conexão: espera um pouco e tenta de novo, até 2 vezes
-    const retry = (n) => {
-      u.pct = 0; setText("tentando de novo…");
-      const bar = document.querySelector(`[data-up="${u.id}"] .pbar i`); if (bar) bar.style.transform = "scaleX(0)";
-      setTimeout(() => (u.cancelled ? done(null) : attempt(n + 1)), 3000 * (n + 1));
-    };
-    const attempt = (n) => {
-      const x = u.xhr = new XMLHttpRequest();
-      x.open("POST", url);
-      x.upload.onprogress = e => {
-        if (!e.lengthComputable) return;
-        u.pct = Math.round(e.loaded / e.total * 100);
-        const el = document.querySelector(`[data-up="${u.id}"]`);
-        if (el) {
-          el.querySelector(".up-t").textContent = u.pct >= 100 ? "processando…" : `enviando… ${u.pct}%`;
-          el.querySelector(".pbar i").style.transform = `scaleX(${u.pct / 100})`;
-        }
-      };
-      x.onload = () => {
-        if (x.status === 401) { location.href = "/login" + location.hash; return; }
-        if (x.status >= 500 && n < 2) return retry(n);
-        done(x.status >= 400 ? `erro ${x.status}` : null);
-      };
-      x.onerror = () => (n < 2 ? retry(n) : done("conexão interrompida"));
-      x.onabort = () => done(null);
-      x.send(fd);
-    };
-    // cancelar: se ainda está na fila, sai dela na hora; se já está enviando, aborta
+    // cancelar: se ainda está na fila, sai dela na hora; se já está enviando, interrompe e apaga o que já subiu
     u.cancel = () => {
       u.cancelled = true;
       if (u.started) { u.xhr?.abort(); return; }
@@ -1469,7 +1498,18 @@ function uploadFile(url, file, type) {
       if (k >= 0) { upWait.splice(k, 1); finish(null); }
     };
     setText("na fila");
-    upSlot(u).then(() => { if (u.cancelled) return done(null); u.started = true; attempt(0); });
+    upSlot(u).then(async () => {
+      if (u.cancelled) { upFree(); return finish(null); }
+      u.started = true;
+      let msg = null;
+      try { await run(); }
+      catch (e) {
+        if (e.cancelled) fetch(`/api/uploads/${uid}`, { method: "DELETE" }).catch(() => {});
+        else { msg = e.message || "falha no envio"; fetch(`/api/uploads/${uid}`, { method: "DELETE" }).catch(() => {}); }
+      }
+      upFree();
+      finish(msg);
+    });
   });
 }
 const send = (type, files) => (wantTreat = true, Promise.all([...files].map(f => uploadFile(`/api/clips/${type}?project=${P}`, f, type))));

@@ -542,7 +542,7 @@
       <p class="hint" style="margin:8px 0 0">Depois do envio, o TikTok leva alguns minutos para processar o vídeo e ele pode demorar a aparecer no perfil.</p>
     </div>
     <p class="hint is-warn" id="tterr" hidden style="margin:0" role="alert"></p>
-    <div id="ttposts" hidden><span class="lg">Envios recentes</span><ul class="posts" id="ttplist"></ul></div>
+    <div id="ttposts" hidden><div style="display:flex;align-items:center;justify-content:space-between;gap:8px"><span class="lg">Envios recentes</span><button type="button" class="sm line" id="ttclear" hidden title="Tira do histórico os envios que falharam">Limpar falhas</button></div><ul class="posts" id="ttplist"></ul></div>
     <div class="bar"><button type="button" class="line" id="ttclose">Fechar</button><button type="submit" id="ttgo" hidden>Publicar</button></div>
   </form>
 </dialog>
@@ -2433,6 +2433,7 @@ async function ttPosts() {
       const txt = p.status === "uploading" ? `Enviando ${p.progress}%` : TT_STATUS[p.status] || p.status;
       return `<li><span title="${esc(p.label)}">${esc(p.account)} · ${p.mode === "draft" ? "Rascunho · " : ""}${esc(p.label || "Vídeo")}</span><span class="${cls}" title="${esc(p.error)}">${esc(txt)}${p.status==="failed" && p.error ? ": " + esc(p.error) : ""}</span></li>`;
     }).join("");
+    $("#ttclear").hidden = !list.some(p => p.status === "failed");
     const busy = list.some(p => p.status === "uploading" || p.status === "processing");
     clearTimeout(tt.timer);
     if (busy && $("#ttdlg").open) tt.timer = setTimeout(ttPosts, 3000);
@@ -2516,6 +2517,7 @@ async function ttShowAccounts() {
     ttLoadCreator();
   }
 }
+$("#ttclear").onclick = async () => { await fetch("/api/tiktok/posts", { method: "DELETE" }); ttPosts(); };
 $("#ttadd").onclick = () => { location.href = "/api/tiktok/connect"; };
 $("#ttdisc").onclick = async () => {
   const a = ttAcc(); if (!a) return;

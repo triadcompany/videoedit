@@ -175,6 +175,14 @@ export function setupTikTok(app, ctx) {
     return { direct: { used: used.direct, limit: LIMITS.direct }, draft: { used: used.draft, limit: LIMITS.draft } };
   };
 
+  // apaga do histórico os envios que falharam (só os da própria pessoa)
+  app.delete("/api/tiktok/posts", (req, res) => {
+    const before = store.posts.length;
+    store.posts = store.posts.filter((p) => !(p.owner === req.user.id && p.status === "failed"));
+    persist();
+    res.json({ removed: before - store.posts.length });
+  });
+
   const PRIVACY = new Set(["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR", "SELF_ONLY"]);
 
   async function upload(post, a, file) {

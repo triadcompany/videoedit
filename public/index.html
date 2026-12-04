@@ -508,7 +508,7 @@
     <p class="sub" id="ttsub"></p>
     <div id="ttsetup" hidden></div>
     <div id="ttmain" hidden>
-      <div class="acct"><label class="fl" style="flex:1;min-width:0">Conta <select id="ttacc"></select></label></div>
+      <div class="acct" style="align-items:flex-end"><label class="fl" style="flex:1;min-width:0">Conta <select id="ttacc"></select></label><button type="button" class="sm line" id="ttadd" title="Conectar outra conta do TikTok">Conectar outra</button><button type="button" class="sm line" id="ttdisc" title="Remove o acesso a esta conta do TikTok">Desconectar</button></div>
       <div id="ttcreator" class="hint" style="margin:6px 0 0"></div>
       <div id="ttquota" class="hint" style="margin:2px 0 0"></div>
       <div class="seg" id="ttmode" role="group" aria-label="Como enviar" style="margin-top:12px">
@@ -2494,9 +2494,14 @@ async function openTikTok() {
   $("#ttcomm").checked = false; $("#ttown").checked = false; $("#ttbr").checked = false;
   $("#ttmain").hidden = true; $("#ttsetup").hidden = true; $("#ttgo").hidden = true;
   $("#ttdlg").showModal();
+  await ttShowAccounts();
+  ttPosts();
+}
+async function ttShowAccounts() {
   const st = await (await fetch("/api/tiktok/status")).json().catch(() => null);
   if (!st) return ttErr("Não foi possível consultar o servidor.");
-  tt.accounts = st.accounts;
+  tt.accounts = st.accounts; tt.creator = null;
+  $("#ttmain").hidden = true; $("#ttsetup").hidden = true; $("#ttgo").hidden = true;
   const setup = $("#ttsetup");
   if (!st.configured) {
     setup.hidden = false;
@@ -2510,8 +2515,18 @@ async function openTikTok() {
     $("#ttacc").innerHTML = st.accounts.map(a => `<option value="${esc(a.id)}">${esc(a.name)}${a.username ? " (@" + esc(a.username) + ")" : ""}</option>`).join("");
     ttLoadCreator();
   }
-  ttPosts();
 }
+$("#ttadd").onclick = () => { location.href = "/api/tiktok/connect"; };
+$("#ttdisc").onclick = async () => {
+  const a = ttAcc(); if (!a) return;
+  if (!confirm(`Desconectar ${a.name}${a.username ? " (@" + a.username + ")" : ""}?\n\nO sistema apaga o acesso guardado a essa conta. Você pode conectar de novo quando quiser.`)) return;
+  $("#ttdisc").disabled = true;
+  const r = await fetch(`/api/tiktok/accounts/${encodeURIComponent(a.id)}`, { method: "DELETE" });
+  $("#ttdisc").disabled = false;
+  if (!r.ok) return ttErr((await r.json().catch(() => ({}))).error || "Não foi possível desconectar.");
+  ttErr("");
+  await ttShowAccounts();
+};
 $("#ttsel").onclick = openTikTok;
 $("#ttclose").onclick = () => { $("#ttdlg").close(); };
 $("#ttdlg").addEventListener("close", () => { clearTimeout(tt.timer); $("#ttpv").pause(); $("#ttpv").removeAttribute("src"); });

@@ -230,8 +230,8 @@ export function setupTikTok(app, ctx) {
       const t2 = await freshToken(a);
       const s = await call(`${API}/v2/post/publish/status/fetch/`, { method: "POST", headers: authed(t2), body: JSON.stringify({ publish_id: publishId }) });
       const st = s.j?.data?.status;
-      if (st === "PUBLISH_COMPLETE") { post.status = "published"; return; }
-      if (st === "SEND_TO_USER_INBOX") { post.status = "draft"; return; }
+      if (st === "PUBLISH_COMPLETE") { post.status = "published"; ctx.onSent?.(post.variation, "published"); return; }
+      if (st === "SEND_TO_USER_INBOX") { post.status = "draft"; ctx.onSent?.(post.variation, "draft"); return; }
       if (st === "FAILED") throw new Error(failReason(s.j.data.fail_reason));
     }
     post.status = "processing"; // ainda processando no TikTok; não é falha

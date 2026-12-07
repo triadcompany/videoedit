@@ -585,7 +585,15 @@ const mediaGuard = (kind) => (req, res, next) => {
     : db.variations.find((v) => v.file === f || v.capFile === f || v.baseFile === f)?.project;
   return project && canProject(req, project) ? next() : res.sendStatus(404);
 };
-setupTikTok(app, { DATA, DIRS, getDb: () => db, canVariation });
+// o TikTok avisa quando um envio termina: publicação direta conta como postado; rascunho ainda falta publicar no app
+const onTikTokSent = (vid, status) => {
+  const v = db.variations.find((x) => x.id === vid);
+  if (!v) return;
+  if (status === "published") { v.postedAt = Date.now(); delete v.draftAt; }
+  else v.draftAt = Date.now();
+  save(db);
+};
+setupTikTok(app, { DATA, DIRS, getDb: () => db, canVariation, onSent: onTikTokSent });
 app.use("/media/clips", mediaGuard("clips"));
 app.use("/media/output", mediaGuard("output"));
 // Páginas legais públicas (exigidas pelo TikTok). O e-mail de contato vem de CONTACT_EMAIL (EasyPanel).
@@ -1440,6 +1448,29 @@ app.delete("/api/refs/:id", (req, res) => {
 });
 
 // gera todas as combinações gancho x corpo x cta (só entre os clipes prontos)
+// ---------- postagens: o que já foi postado e o que falta ----------
+app.get("/api/posting", (req, res) => {
+  const mine = db.projects.filter((p) => isAdmin(req) || p.owner === req.user?.id).sort((a, b) => b.updatedAt - a.updatedAt);
+  const order = new Map(mine.map((p, i) => [p.id, i]));
+  res.json({
+    projects: mine.map((p) => ({ id: p.id, name: p.name })),
+    videos: db.variations
+      .filter((v) => order.has(v.project) && v.status === "ready")
+      .sort((a, b) => order.get(a.project) - order.get(b.project))
+      .map((v) => ({ id: v.id, project: v.project, label: v.label, file: v.capFile || v.baseFile || v.file, postedAt: v.postedAt || 0, draftAt: v.draftAt || 0 })),
+  });
+});
+app.post("/api/variations/posted", (req, res) => {
+  const ids = new Set(Array.isArray(req.body?.ids) ? req.body.ids : []);
+  const targets = db.variations.filter((v) => ids.has(v.id));
+  for (const v of targets) {
+    if (req.body.posted) v.postedAt ||= Date.now(); else delete v.postedAt;
+    delete v.draftAt;
+  }
+  save(db);
+  res.json({ changed: targets.length });
+});
+
 app.post("/api/generate", (req, res) => {
   const ref = db.refs.find((r) => r.id === req.body?.refId && r.status === "ready");
   const language = req.body?.language || "pt";

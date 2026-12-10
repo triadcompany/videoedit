@@ -423,10 +423,22 @@
   @media (max-width:720px) {
     .topbar { padding:0 14px; gap:10px }
     .brand .name { display:none }
-    .nav { flex:1 1 0; min-width:0; overflow-x:auto; scrollbar-width:none }
-    .nav a { padding:7px 9px; white-space:nowrap }
+    /* cabeçalho em duas linhas: marca e saída em cima, as seções embaixo, todas visíveis */
+    .topbar { flex-wrap:wrap; height:auto; padding:8px 14px 6px; row-gap:4px }
     #headtools { flex:none; margin-left:auto }
-    .tools .seg { max-width:100%; overflow-x:auto }
+    .nav { order:3; flex:1 1 100%; justify-content:space-between; gap:0 }
+    .nav a { flex:1 1 0; justify-content:center; padding:9px 4px; font-size:14px; white-space:nowrap }
+    #headtools .role { display:none }
+    .tools .seg { max-width:100%; overflow-x:auto; scrollbar-width:none }
+    .tools .search { flex:1 1 100%; max-width:none }
+    .tools .sp { display:none }
+    .tools > button { flex:1 1 calc(50% - 6px) }
+    .tools > select { flex:1 1 100% !important; max-width:none !important }
+    input, select, textarea { font-size:16px }   /* abaixo disso o iPhone dá zoom sozinho ao tocar no campo */
+    #ttdlg .acct { flex-wrap:wrap }
+    #ttdlg .acct > label { flex:1 1 100% !important }
+    #ttdlg .acct button { flex:1 1 0 }
+    #postfilter { display:grid; grid-template-columns:1fr 1fr; width:100%; overflow:visible }
     #headtools .who { display:none }
     .page { padding:16px 14px 96px }
     .banner { padding:12px 14px }
@@ -446,6 +458,12 @@
     .step .t { display:none }
     .step { justify-content:center }
     .grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px }
+  }
+  /* dedo no lugar do mouse: alvos de toque maiores */
+  @media (pointer:coarse) {
+    button.sm { min-height:38px }
+    button.icon, a.icon { width:40px; height:40px }
+    .nav a { min-height:40px }
   }
   @media (prefers-reduced-motion:reduce) { *, *::before, *::after { transition:none !important } }
 </style>
@@ -1745,7 +1763,7 @@ async function loadMe() {
     me = await (await fetch("/api/me")).json();
     if (me.auth) {
       $("#headtools").innerHTML = `<span class="who" title="${esc(me.email)}">${esc(me.email)}</span>`
-        + (me.role === "admin" ? `<span class="chip acc">Administrador</span>` : `<button class="sm ghost" id="mypw" title="Trocar a minha senha">Senha</button>`)
+        + (me.role === "admin" ? `<span class="chip acc role">Administrador</span>` : `<button class="sm ghost" id="mypw" title="Trocar a minha senha">Senha</button>`)
         + `<button class="sm ghost" id="logout" title="Sair da conta">${ic("logout")}Sair</button>`;
       $("#logout").onclick = async () => { await _fetch("/api/logout", { method:"POST" }); location.href = "/login"; };
       if ($("#mypw")) $("#mypw").onclick = () => openPw(null);

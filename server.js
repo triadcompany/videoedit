@@ -561,13 +561,17 @@ const canVariation = (req, vid) => {
 // Toda rota da API que cita um projeto, clipe ou variação é checada aqui, antes de chegar à rota.
 // Sem permissão responde "não encontrado" (não revela que o item existe).
 app.use((req, res, next) => {
-  if (!req.path.startsWith("/api/") || isAdmin(req)) return next();
+  // o Express aceita /API/ e letras escritas como %61 na hora de achar a rota: a checagem precisa enxergar o mesmo caminho
+  let route = req.path;
+  try { route = decodeURIComponent(route); } catch {}
+  route = route.toLowerCase();
+  if (!route.startsWith("/api/") || isAdmin(req)) return next();
   const pids = new Set();
   const addP = (x) => x && pids.add(String(x));
   addP(req.query.project); addP(req.body?.project);
   const vids = [...(Array.isArray(req.body?.ids) ? req.body.ids : []), ...String(req.query.ids || "").split(",").filter(Boolean)];
   for (const id of vids) addP(db.variations.find((x) => x.id === id)?.project);
-  const m = /^\/api\/(clips|variations|projects)\/([0-9a-f-]{36})/.exec(req.path);
+  const m = /^\/api\/(clips|variations|projects)\/([0-9a-f-]{36})/.exec(route);
   if (m) {
     if (m[1] === "projects") addP(m[2]);
     else addP((m[1] === "clips" ? db.clips : db.variations).find((x) => x.id === m[2])?.project);

@@ -215,7 +215,7 @@ async function duration(file) {
 async function normalize(input, output, onFrac = null) {
   const audio = await hasAudio(input);
   const total = await duration(input);
-  const vf = `scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${FPS},format=yuv420p`;
+  const vf = `fps=${FPS},scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,format=yuv420p`;
   const args = ["-y", "-i", input];
   if (!audio) args.push("-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo");
   args.push(
@@ -1356,7 +1356,20 @@ const upFile = (req) => {
   if (!/^[0-9a-f-]{36}$/.test(uid)) return null;
   return path.join(UP_DIR, `${String(req.user?.id || "admin").replace(/[^\w-]/g, "")}-${uid}`);
 };
-const upSize = (f) => (fs.existsSync(f) ? fs.statSync(f).size : 0);
+// Os pedaços podem chegar fora de ordem (o navegador manda vários ao mesmo tempo). O arquivo guarda
+// quais trechos já chegaram; "recebido" é até onde o vídeo está completo desde o começo.
+const rangesFile = (f) => f + ".r";
+const readRanges = (f) => { try { return JSON.parse(fs.readFileSync(rangesFile(f), "utf8")); } catch { return []; } };
+const addRange = (f, a, b) => {
+  const all = [...readRanges(f), [a, b]].sort((x, y) => x[0] - y[0]);
+  const out = [];
+  for (const r of all) { const last = out[out.length - 1]; if (last && r[0] <= last[1]) last[1] = Math.max(last[1], r[1]); else out.push([r[0], r[1]]); }
+  fs.writeFileSync(rangesFile(f), JSON.stringify(out));
+  return out;
+};
+const contiguous = (ranges) => (ranges[0] && ranges[0][0] === 0 ? ranges[0][1] : 0);
+const upSize = (f) => (fs.existsSync(f) ? contiguous(readRanges(f)) : 0);
+const upRemove = (f) => { fs.rmSync(f, { force: true }); fs.rmSync(rangesFile(f), { force: true }); };
 
 app.get("/api/uploads/:uid", (req, res) => {
   const f = upFile(req);
@@ -1368,17 +1381,15 @@ app.put("/api/uploads/:uid", express.raw({ type: () => true, limit: "40mb" }), (
   const f = upFile(req);
   const offset = Number(req.query.offset);
   if (!f || !Number.isInteger(offset) || offset < 0 || !Buffer.isBuffer(req.body)) return res.status(400).json({ error: "Pedaço inválido." });
-  const have = upSize(f);
-  if (offset > have) return res.status(409).json({ error: "Faltam pedaços antes deste.", received: have }); // o navegador volta para onde parou
   if (offset + req.body.length > UP_MAX) return res.status(413).json({ error: "O vídeo é grande demais." });
-  const fd = fs.openSync(f, have ? "r+" : "w+");
+  const fd = fs.openSync(f, fs.existsSync(f) ? "r+" : "w+");
   try { fs.writeSync(fd, req.body, 0, req.body.length, offset); } finally { fs.closeSync(fd); }
-  res.json({ received: Math.max(have, offset + req.body.length) });
+  res.json({ received: contiguous(addRange(f, offset, offset + req.body.length)) });
 });
 
 app.delete("/api/uploads/:uid", (req, res) => {
   const f = upFile(req);
-  if (f) fs.rmSync(f, { force: true });
+  if (f) upRemove(f);
   res.sendStatus(204);
 });
 
@@ -1391,6 +1402,7 @@ app.post("/api/uploads/:uid/finish", (req, res) => {
   if (have !== Number(size)) return res.status(409).json({ error: "O arquivo chegou incompleto.", received: have });
   const dest = path.join(DIRS.raw, crypto.randomUUID() + (path.extname(String(name || "")).slice(0, 8) || ".mp4"));
   fs.renameSync(f, dest);
+  fs.rmSync(rangesFile(f), { force: true });
   // a rotina de envio direto espera o nome no formato do multer (latin1)
   req.files = [{ path: dest, originalname: Buffer.from(String(name || "video.mp4"), "utf8").toString("latin1") }];
   if (req.query.kind === "ref") return handleRefUpload(req, res);
